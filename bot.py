@@ -33,7 +33,7 @@ OWNER_ID = 8586849798
 DEFAULT_UPI = "vanshx44@airtel"
 DEFAULT_KEYWORD = "venomx"
 
-# QR Background Image Link
+# QR Background Image Link (YAHI TERA BACKGROUND PHOTO WALA LINK)
 QR_BG_URL = "https://i.ibb.co/YFvnxkzs/file-106.jpg"
 
 # Add owner as bot admin
@@ -69,11 +69,15 @@ QR_CAPTION = """💰 *Pay ₹{amount}*
 💳 UPI: `{upi_id}`
 
 ✅ Send screenshot after payment
-📞 Contact: @venomx_here"""
+📞 Owner: @venomx_here"""
 
 # ========== Helper Functions ==========
 def is_bot_admin(user_id):
     c.execute("SELECT 1 FROM bot_admins WHERE user_id=?", (user_id,))
+    return c.fetchone() is not None
+
+def is_approved_user(user_id):
+    c.execute("SELECT 1 FROM approved_users WHERE user_id=?", (user_id,))
     return c.fetchone() is not None
 
 def get_user_upi_keyword(user_id):
@@ -85,46 +89,78 @@ def get_user_upi_keyword(user_id):
 
 def generate_qr(amount, upi_id):
     upi_string = f"upi://pay?pa={upi_id}&pn=VENOMX&am={amount}&cu=INR"
-    qr = qrcode.QRCode(box_size=4, border=1)
+    
+    # Generate QR code with proper size (scan hone layak)
+    qr = qrcode.QRCode(box_size=6, border=2)
     qr.add_data(upi_string)
     qr.make(fit=True)
     qr_img = qr.make_image(fill_color="black", back_color="white")
     qr_pil = qr_img.convert("RGB")
-    qr_resized = qr_pil.resize((150, 150))
+    
+    # Background image size
+    bg_size = 500
+    qr_size = 220  # Chhota QR taki background dikhe aur scan bhi ho
+    
+    qr_resized = qr_pil.resize((qr_size, qr_size))
     
     # Download background image from URL
     try:
         response = requests.get(QR_BG_URL)
-        bg = Image.open(BytesIO(response.content)).resize((400, 400))
+        bg = Image.open(BytesIO(response.content)).resize((bg_size, bg_size))
     except:
-        bg = Image.new("RGB", (400, 400), "white")
+        bg = Image.new("RGB", (bg_size, bg_size), "white")
     
-    bg.paste(qr_resized, ((400 - 150)//2, (400 - 150)//2 - 20))
+    # Paste QR in center
+    x_offset = (bg_size - qr_size) // 2
+    y_offset = (bg_size - qr_size) // 2 - 15
+    bg.paste(qr_resized, (x_offset, y_offset))
     
+    # Draw text on image
     draw = ImageDraw.Draw(bg)
     try:
-        font = ImageFont.truetype("arial.ttf", 24)
+        font_amount = ImageFont.truetype("arial.ttf", 26)
+        font_owner = ImageFont.truetype("arial.ttf", 20)
     except:
-        font = ImageFont.load_default()
+        font_amount = ImageFont.load_default()
+        font_owner = ImageFont.load_default()
     
-    amount_text = f"Amount: ₹{amount}"
-    bbox = draw.textbbox((0,0), amount_text, font=font)
+    # Amount text - QR code ke neeche
+    amount_text = f"₹{amount}"
+    bbox = draw.textbbox((0, 0), amount_text, font=font_amount)
     text_w = bbox[2] - bbox[0]
-    draw.text(((400 - text_w)//2, (400 - 150)//2 + 140), amount_text, fill="#9b59b6", font=font)
+    draw.text(((bg_size - text_w) // 2, y_offset + qr_size + 8), amount_text, fill="white", font=font_amount)
+    
+    # Owner text - sabse neeche
+    owner_text = "@venomx_here"
+    bbox2 = draw.textbbox((0, 0), owner_text, font=font_owner)
+    text_w2 = bbox2[2] - bbox2[0]
+    draw.text(((bg_size - text_w2) // 2, bg_size - 30), owner_text, fill="white", font=font_owner)
     
     img_bytes = BytesIO()
     bg.save(img_bytes, format="PNG")
     img_bytes.seek(0)
     return img_bytes
 
+def is_authorized(user_id):
+    """Returns True if user is owner, admin, or approved user"""
+    return user_id == OWNER_ID or is_bot_admin(user_id) or is_approved_user(user_id)
+
 # ========== Command Handlers ==========
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
+    
+    if not is_authorized(user_id):
+        await update.message.reply_text(ACCESS_DENIED, parse_mode="Markdown")
+        return
+    
+    upi_id, keyword = get_user_upi_keyword(user_id)
+    
     if is_bot_admin(user_id) or user_id == OWNER_ID:
         await update.message.reply_text(
             "🤖 *VENOM X BOT ACTIVE*\n\n"
             "📌 *Commands:*\n"
-            "• `venomx 100` - Get QR code\n"
+            f"• `{keyword} AMOUNT` - Get QR code\n"
+            "• `/setupi UPI_ID KEYWORD` - Set your UPI & keyword\n"
             "• `/addadmin USER_ID` - Add bot admin (owner only)\n"
             "• `/removeadmin USER_ID` - Remove bot admin\n"
             "• `/admins` - List bot admins\n"
@@ -133,11 +169,54 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• `/users` - List approved users (owner only)\n"
             "• `/keys` - List promo keys (owner only)\n\n"
             "🔑 *Promote Bot as Admin:* `/venomxpromote KEY`\n\n"
-            "👎 *Demote Admin:* `/venomx_here demote @username`",
+            "👎 *Demote Admin:* `/venomx_here demote @username`\n\n"
+            f"💳 *Your UPI:* `{upi_id}`\n"
+            f"🔑 *Your Keyword:* `{keyword}`",
             parse_mode="Markdown"
         )
     else:
+        await update.message.reply_text(
+            f"✅ *Access Granted!*\n\n"
+            f"Send `{keyword} AMOUNT` to get a QR code\n"
+            f"Example: `{keyword} 39`\n\n"
+            f"💳 UPI: `{upi_id}`\n\n"
+            f"📞 Owner: @venomx_here",
+            parse_mode="Markdown"
+        )
+
+async def setupi(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Set up UPI ID and keyword for yourself"""
+    user_id = update.effective_user.id
+    
+    if not is_authorized(user_id):
         await update.message.reply_text(ACCESS_DENIED, parse_mode="Markdown")
+        return
+    
+    if len(context.args) < 2:
+        await update.message.reply_text(
+            "❌ *Usage:* `/setupi UPI_ID KEYWORD`\n\n"
+            "Example: `/setupi vanshx44@airtel venomx`\n\n"
+            "Then you can use: `venomx 39` to generate QR",
+            parse_mode="Markdown"
+        )
+        return
+    
+    upi_id = context.args[0]
+    keyword = context.args[1].lower()
+    
+    # Insert/update for THIS user
+    c.execute("INSERT OR REPLACE INTO approved_users (user_id, upi_id, keyword) VALUES (?, ?, ?)",
+              (user_id, upi_id, keyword))
+    conn.commit()
+    
+    await update.message.reply_text(
+        f"✅ *Setup Complete!*\n\n"
+        f"💳 UPI: `{upi_id}`\n"
+        f"🔑 Keyword: `{keyword}`\n\n"
+        f"Now send `{keyword} AMOUNT` to get QR code\n"
+        f"Example: `{keyword} 39`",
+        parse_mode="Markdown"
+    )
 
 async def add_bot_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -184,6 +263,7 @@ async def list_bot_admins(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("No bot admins found.")
 
 async def add_approved_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Owner/admin kisi aur user ko add kar sakta hai apne UPI/keyword ke saath"""
     user_id = update.effective_user.id
     if not is_bot_admin(user_id) and user_id != OWNER_ID:
         await update.message.reply_text(ACCESS_DENIED, parse_mode="Markdown")
@@ -286,10 +366,10 @@ async def promote_bot(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "✅ *Promotion Key Verified!*\n\n"
         "Now add this bot as admin in your group manually:\n\n"
-        "1️⃣ Go to Group Info\n"
-        "2️⃣ Add Members\n"
-        "3️⃣ Add this bot\n"
-        "4️⃣ Make it admin with all permissions\n\n"
+        "1. Go to Group Info\n"
+        "2. Add Members\n"
+        "3. Add this bot\n"
+        "4. Make it admin with all permissions\n\n"
         "After that, bot will work properly.",
         parse_mode="Markdown"
     )
@@ -347,7 +427,7 @@ async def handle_qr_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     text = update.message.text.strip()
     
-    if not is_bot_admin(user_id) and user_id != OWNER_ID:
+    if not is_authorized(user_id):
         await update.message.reply_text(ACCESS_DENIED, parse_mode="Markdown")
         return
     
@@ -386,6 +466,7 @@ def main():
     app = Application.builder().token(BOT_TOKEN).build()
     
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("setupi", setupi))
     app.add_handler(CommandHandler("addadmin", add_bot_admin))
     app.add_handler(CommandHandler("removeadmin", remove_bot_admin))
     app.add_handler(CommandHandler("admins", list_bot_admins))
